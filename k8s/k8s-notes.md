@@ -200,3 +200,117 @@ static pod是在k8s启动时创建的，启动时会生成对应的清单描述�
 
 通过 describe 查看ownerReferences 是否为 Node，如果是则为static pod
 ![](../images/k8s/k8s_notes_pic_022.jpg)
+
+## 10. 绑定pv与pvc
+```
+ControllerManager组件NewControllerInitializers
+cmd/kube-controller-manager/app/controllermanager.go
+->NewControllerInitializers(注册所有的controller)
+->startPersistentVolumeBinderController
+->pkg/controller/volume/persistentvolume/pv_controller_base.go
+->PersistentVolumeController.Run->claimWorker(loop read claimQueue)->updateClaim->syncClaim
+    ->PersistentVolumeController.syncUnboundClaim
+      ->findBestMatchForClaim->findByClaim->FindMatchingVolume
+          ->如果pv是延迟绑定则先进行pod调度确定node位置后再进行pvc和pv的绑定, 此时 PV controller 不处理, 由 scheduler 完成绑定
+          ->遍历pv volumes, 过滤pv, 查找容量/模式符合的最小的pv
+      ->PersistentVolumeController.bind
+          ->updateVolumePhase
+          ->bindClaimToVolume
+              ->SetMetaDataAnnotation
+          ->updateClaimStatus
+```
+
+## 11. event 事件保留时间
+监测VolumeSnapshot
+
+watch -n 60 -c "date +%T >>/tmp/trace_ss.log; kubectl describe volumesnapshot xstorecsi-pvc-snapshot >> /tmp/trace_ss.log"
+![](../images/k8s/k8s_notes_pic_023.jpg)
+
+CreatingSnapshot事件在60m后小时
+创建成功后未更新事件列表，等待1h后被清除
+```
+--event-ttl duration     默认值：1h0m0s
+```
+https://kubernetes.io/zh-cn/docs/reference/command-line-tools-reference/kube-apiserver/
+
+## 12. 手动查询k8s监控指标
+（1）本地启动一个会话方便查询k8s api
+kubectl proxy
+![](../images/k8s/k8s_notes_pic_024.jpg)
+
+（2）同一节点上另外启动会话(或者proxy后台启动)查询
+![](../images/k8s/k8s_notes_pic_025.jpg)
+
+kubelet_volume_stats_xxx : 与pv相关统计
+
+## 13. csi有定时查询NodeGetVolumeStats接口，但是kubelet metrics对应数据为空
+查看kubelet日志
+![](../images/k8s/k8s_notes_pic_026.jpg)
+![](../images/k8s/k8s_notes_pic_027.jpg)
+
+原因：csi接口返回缺少unit
+解决：CSI中接口返回新增字段
+![](../images/k8s/k8s_notes_pic_028.jpg)
+
+更新后查看node server日志
+![](../images/k8s/k8s_notes_pic_029.jpg)
+
+## 14. statefulset和deployment的区别
+
+sts可以拉起有状态服务，pod内部自己判断自己的序号，
+比如mysql主备
+![](../images/k8s/k8s_notes_pic_030.jpg)
+deploy是无状态服务，pod名字随机
+![](../images/k8s/k8s_notes_pic_031.jpg)
+
+## 15. 配置独占cpu
+（1）kubelet配置cpuManagerPolicy，重启kubelet
+![](../images/k8s/k8s_notes_pic_032.jpg)
+systemctl restart kubelet; 
+查看日志
+journalctl -u kubelet -n 100
+
+（2）pod根据规则配置guaranteed pod
+request 必须== limit
+
+（3）查看节点上cgroup下pod所在的cpuset情况
+![](../images/k8s/k8s_notes_pic_033.jpg)
+
+（4）pod内部查看cpu分配情况
+![](../images/k8s/k8s_notes_pic_034.jpg)
+
+注：只是在k8s所在cpu资源池内独占，由k8s控制其它pod不使用对应cpu，但并没从系统层面踢出来，节点上其它服务仍然可能占用该cpu。
+![](../images/k8s/k8s_notes_pic_035.jpg)
+
+另：非guaranteed pod比如burstable pod使用cgroup下cpu子系统控制
+![](../images/k8s/k8s_notes_pic_036.jpg)
+pod id是sandbox id，pod uid才是这里边的目录子串，可通过crictl inspect <containerd id> | grep -i 查询
+
+例如：
+![](../images/k8s/k8s_notes_pic_037.jpg)
+
+## 16. configmap变更后，需要重新rolling对应引用的pod
+
+如下rollout
+```
+kubectl rollout restart sts xstorecsi-controller -nkube-system
+kubectl rollout restart ds xstorecsi-node -nkube-system
+```
+## 17. pod emptyDir所在路径
+emptyDir存在pod所在路径下
+![](../images/k8s/k8s_notes_pic_038.jpg)
+![](../images/k8s/k8s_notes_pic_039.jpg)
+
+注：pod使用的路径跟containerd使用的路径不一致
+
+如果kubelet启动参数没有另外指定root-dir，则使用默认
+![](../images/k8s/k8s_notes_pic_040.jpg)
+
+containerd使用如下配置项
+![](../images/k8s/k8s_notes_pic_041.jpg)
+
+## 18. logs 查看上次崩溃日志
+pod中容器的服务异常重启，查看上次奔溃或者异常退出的日志
+通过 kubelet logs --previous
+[](../images/k8s/k8s_notes_pic_042.jpg)
+
