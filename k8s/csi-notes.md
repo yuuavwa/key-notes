@@ -323,3 +323,40 @@ resyncPeriod默认15min
 kubectl explain CSIDriver.spec
 ![](../images/k8s/csi_notes_pic_029.jpg)
 
+## 24. csi sidercar容器流程
+*注：动态存储卷分配（pvc指定storageclass自动创建pv）会走provision及后续流程；静态创建pv/pvc不会走CSI CreateVolume，因为准备好pv的时候说明已经在外部存储系统创建好了存储卷，只等待挂载。*
+
+csi-provisioner
+```
+# 监听pvc
+NewProvisionController
+-> 添加 PersistentVolumeClaims().Informer()
+-> informer添加claimHandler
+  - AddFunc: controller.enqueueClaim
+      - 新增的pvc加入队列claimQueue
+
+# 处理pvc变动
+ProvisionController.RUN->runClaimWorker
+->for loop: processNextClaimWorkItem(队列读取异步处理pvc)
+->syncClaimHandler->syncClaim
+  - provisionClaimOperation
+      - Provision
+          - CSI CreateVolume
+      - StoreVolume
+          - 创建pv PersistentVolumes().Create
+```
+
+csi-attacher
+```
+CSIAttachController.Run
+->NewCSIAttachController
+  ->AddEventHandler
+	  ->pvQueue.Add
+	  ->vaQueue.Add
+->syncPV
+  ->pvQueue.Get()->SyncNewOrUpdatedPersistentVolume
+->syncVA
+  ->vaQueue.Get()->SyncNewOrUpdatedVolumeAttachment
+	  ->syncAttach->csiAttach->ControllerPublishVolume
+```
+*注：这里监控的 volumeattachment 资源由 k8s AttachDetachController 创建*
