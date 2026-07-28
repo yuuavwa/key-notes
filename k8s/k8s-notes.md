@@ -312,5 +312,19 @@ containerd使用如下配置项
 ## 18. logs 查看上次崩溃日志
 pod中容器的服务异常重启，查看上次奔溃或者异常退出的日志
 通过 kubelet logs --previous
-[](../images/k8s/k8s_notes_pic_042.jpg)
+![](../images/k8s/k8s_notes_pic_042.jpg)
 
+## 19. helm uninstall 后，release 卡在uninstalling 没法结束
+
+![](../images/k8s/k8s_notes_pic_043.jpg)
+
+解决：确认所有资源已经删除后，找到helm记录元数据的secret进行删除，uninstalling状态会自动结束 
+```
+kubectl get secret -n xstore-xbs | grep "sh.helm.release.v1.xstor-csi-driver"
+```
+![](../images/k8s/k8s_notes_pic_044.jpg)
+```
+kubectl delete secret sh.helm.release.v1.xstor-csi-driver.v1 -nxstore-xbs
+kubectl delete secret sh.helm.release.v1.xstor-rd0.v1 -nxstore-xbs
+```
+![](../images/k8s/k8s_notes_pic_045.jpg)
